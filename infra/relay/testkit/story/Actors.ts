@@ -373,6 +373,7 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      readonly renewOnly?: boolean;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
@@ -425,6 +426,7 @@ export const User = {
             ...(options?.directAccessEnabled === undefined
               ? {}
               : { directAccessEnabled: options.directAccessEnabled }),
+            ...(options?.renewOnly === undefined ? {} : { renewOnly: options.renewOnly }),
           }),
         });
         if (res.status === 200) {
@@ -456,11 +458,16 @@ export const User = {
     ok(),
   ],
 
-  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+  unlink: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly linkedAt: () => string },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}`, {
+        const query = options ? `?linkedAt=${encodeURIComponent(options.linkedAt())}` : "";
+        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}${query}`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),

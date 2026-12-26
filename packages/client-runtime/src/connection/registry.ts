@@ -52,9 +52,11 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
+  hasRelayRoute,
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
+  RELAY_ROUTE_ID,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -129,6 +131,14 @@ export class EnvironmentRegistry extends Context.Service<
     readonly offerRoutes: (
       environmentId: EnvironmentId,
       listed: ReadonlyArray<ReportedEndpoint>,
+    ) => Effect.Effect<void>;
+    /**
+     * Drops the T3 Connect routes of machines the account no longer lists. Their other routes and
+     * their cached data stay, and one linked again is saved again. `adopt` works as in `register`.
+     */
+    readonly dropUnlisted: (
+      listed: Pick<ReadonlySet<string>, "has">,
+      options: { readonly adopt: number },
     ) => Effect.Effect<void>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
@@ -730,7 +740,13 @@ export const make = Effect.gen(function* () {
           }
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
-        let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
+        // A machine that left the T3 Connect account and came back is still switched off here.
+        const off = previous === undefined && (yield* storage.listDisabled).includes(environmentId);
+        let entry: ConnectionCatalogEntry = {
+          ...registered,
+          ...(pinned ? { pinned: true } : {}),
+          ...(off ? { enabled: false } : {}),
+        };
         if (previous !== undefined) {
           const routes = existing.filter(
             (existing) =>
@@ -1025,6 +1041,24 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
+  /** Stops holding an environment that has no saved route left. Callers hold its lease lock. */
+  const uninstallLocked = Effect.fn("EnvironmentRegistry.uninstallLocked")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* Ref.update(persistedEnvironmentIds, (current) => {
+      const next = new Set(current);
+      next.delete(environmentId);
+      return next;
+    });
+    yield* forgetLastConnectedRoute(environmentId);
+    yield* SubscriptionRef.update(entries, (current) => {
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+    yield* closeServiceScope(environmentId);
+  });
+
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
@@ -1038,24 +1072,13 @@ export const make = Effect.gen(function* () {
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
-    yield* Ref.update(persistedEnvironmentIds, (current) => {
-      const next = new Set(current);
-      next.delete(environmentId);
-      return next;
-    });
     yield* Ref.update(pinnedEnvironmentIds, (current) => {
       if (!current.has(environmentId)) return current;
       const next = new Set(current);
       next.delete(environmentId);
       return next;
     });
-    yield* forgetLastConnectedRoute(environmentId);
-    yield* SubscriptionRef.update(entries, (current) => {
-      const next = new Map(current);
-      next.delete(environmentId);
-      return next;
-    });
-    yield* closeServiceScope(environmentId);
+    yield* uninstallLocked(environmentId);
     yield* Effect.all(
       [
         cache.clear(environmentId).pipe(
@@ -1195,9 +1218,10 @@ export const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
-  const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
+  const dropRoute = Effect.fn("EnvironmentRegistry.dropRoute")(function* <E>(
     environmentId: EnvironmentId,
     routeId: string,
+    dropLastLocked: (environmentId: EnvironmentId) => Effect.Effect<void, E>,
   ) {
     // One lock for the whole decision: a route registered between "this was
     // the last route" and the removal must not be deleted with it.
@@ -1209,7 +1233,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0) return yield* dropLastLocked(environmentId);
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&
@@ -1225,6 +1249,38 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const removeRoute: EnvironmentRegistry["Service"]["removeRoute"] = (environmentId, routeId) =>
+    dropRoute(environmentId, routeId, removeLocked);
+
+  /** Without a removal record, and keeping its cached data, for when the account lists it again. */
+  const detachLocked = Effect.fn("EnvironmentRegistry.detachLocked")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* forgetRoutingTrust(environmentId, "set-connection-routes");
+    yield* registrations.setRoutes(environmentId, []);
+    yield* uninstallLocked(environmentId);
+  });
+
+  const dropUnlisted: EnvironmentRegistry["Service"]["dropUnlisted"] = Effect.fn(
+    "EnvironmentRegistry.dropUnlisted",
+  )(
+    function* (listed, options) {
+      if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
+      for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
+        if (listed.has(environmentId) || !hasRelayRoute(entry)) continue;
+        yield* dropRoute(environmentId, RELAY_ROUTE_ID, detachLocked).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not drop a machine T3 Connect no longer lists.", {
+              environmentId,
+              error,
+            }),
+          ),
+        );
+      }
+    },
+    (drop) => relayAdoptionLock.withPermits(1)(drop),
+  );
 
   const reorderRoutes = Effect.fn("EnvironmentRegistry.reorderRoutes")(function* (
     environmentId: EnvironmentId,
@@ -1505,6 +1561,7 @@ export const make = Effect.gen(function* () {
     offerRoutes,
     reorderRoutes,
     followServerLabel,
+    dropUnlisted,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

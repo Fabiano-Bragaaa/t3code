@@ -337,8 +337,12 @@ const make = Effect.gen(function* () {
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
+        const renewOnly = input.request.renewOnly === true;
         // Two links racing here can pass together, which an abuse guard can afford.
-        if ((yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT) {
+        if (
+          !renewOnly &&
+          (yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT
+        ) {
           return yield* new EnvironmentLinkCountExceeded({
             userId: input.userId,
             environmentId: verified.environmentId,
@@ -356,6 +360,14 @@ const make = Effect.gen(function* () {
             ...key,
             stage: "claim-deprovision",
             cause: "an earlier tunnel for this environment is still being torn down",
+          });
+        }
+        if (renewOnly) {
+          return yield* new EnvironmentLinkProofInvalid({
+            userId: input.userId,
+            environmentId: verified.environmentId,
+            reason: "link_removed",
+            stage: "validate_existing_link",
           });
         }
       }

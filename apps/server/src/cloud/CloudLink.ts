@@ -1057,6 +1057,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode === "managed";
       const relayUrl = yield* requireRelayUrl;
+      const linkRequested = Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const wasLinked = Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
         token: token.accessToken,
@@ -1077,15 +1079,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
           directAccessEnabled: challenge.directAccess === true && mode !== "publish_only",
+          ...(wasLinked && !linkRequested ? { renewOnly: true } : {}),
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
       // A machine that joins without a tunnel waits for the user to give it one. One that had a
       // tunnel and came back to a full account asks again on its next start.
-      const joinedWithout =
-        link.tunnelLimitReached !== undefined &&
-        Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const joinedWithout = link.tunnelLimitReached !== undefined && linkRequested;
       const linkedMode = joinedWithout ? "direct" : mode;
       yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
       yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });

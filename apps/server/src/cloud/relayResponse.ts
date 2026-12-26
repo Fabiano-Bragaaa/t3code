@@ -77,6 +77,9 @@ function recoveryHint(error: RelayProtectedError): string {
       if (error.reason === "environment_key_mismatch") {
         return "T3 Connect already has this environment linked with a different key. Unlink it in T3 Connect, then restart T3 Code on this machine.";
       }
+      if (error.reason === "link_removed") {
+        return "This machine is no longer on the signed-in T3 Connect account. To add it back, run `t3 connect link`, then restart T3 Code.";
+      }
       return "Check this machine's date and time, update T3 Code, then restart it.";
     case "RelayEnvironmentLinkProofExpiredError":
       return "Check this machine's date and time, update T3 Code, then restart it.";

@@ -202,9 +202,11 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly liveActivitiesEnabled: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    /** False when that link is gone, even if the machine was linked again since. */
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly linkedAt: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -292,7 +294,7 @@ const make = Effect.gen(function* () {
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            yield* db
+            const saved = yield* db
               .insert(relayEnvironmentLinks)
               .values({
                 userId: input.userId,
@@ -328,11 +330,25 @@ const make = Effect.gen(function* () {
                   routes: null,
                   routesUpdatedAt: null,
                   createdByDeviceId: request.deviceId ?? null,
+                  // A machine linked again gets a new `linkedAt`, so a removal confirmed for the
+                  // old link cannot take the new one.
+                  createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
                   revokedAt: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
+                ...(request.renewOnly === true
+                  ? { setWhere: isNull(relayEnvironmentLinks.revokedAt) }
+                  : {}),
+              })
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            if (saved.length === 0) {
+              return yield* new EnvironmentLinkUpsertPersistenceError({
+                userId: input.userId,
+                environmentId,
+                cause: "the link was removed while its host renewed it",
               });
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now, routes: null, routesUpdatedAt: null })
@@ -726,6 +742,7 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.createdAt, input.linkedAt),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )

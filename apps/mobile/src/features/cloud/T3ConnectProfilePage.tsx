@@ -118,6 +118,7 @@ export function T3ConnectProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
@@ -134,6 +135,7 @@ export function T3ConnectProfilePage() {
     }
     if (isAtomCommandInterrupted(result)) return;
 
+    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error

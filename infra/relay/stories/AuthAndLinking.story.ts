@@ -169,6 +169,67 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
   );
 
   it.effect(
+    "a removal ends the link the user saw, and only an explicit link brings it back",
+    () => {
+      const owner = Story.User.ref("user_removal");
+      const box = Story.Host.ref("env-removal");
+      let seen = "";
+      const seeLink = [
+        Story.User.listEnvironments(owner),
+        Story.response("the user sees the link", (res) => {
+          seen = (
+            res.body as { readonly environments: ReadonlyArray<{ readonly linkedAt: string }> }
+          ).environments[0]!.linkedAt;
+        }),
+      ];
+      const listed = (count: number) => [
+        Story.User.listEnvironments(owner),
+        Story.response(`the account lists ${count}`, (res) => {
+          expect(
+            (res.body as { readonly environments: ReadonlyArray<unknown> }).environments,
+          ).toHaveLength(count);
+        }),
+      ];
+      const renew = [
+        Story.User.startLink(owner),
+        Story.ok(),
+        Story.User.completeLink(owner, box, { renewOnly: true }),
+      ];
+      return story(
+        Story.User.link(owner, box),
+        ...seeLink,
+        // A restart renews the link, so what the user saw still names it.
+        Story.advance("1 minute"),
+        ...renew,
+        Story.ok(),
+        // An online host holds its tunnel open, which must not fail the removal.
+        Story.Cloudflare.setConnections(box, 1),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: true }),
+        Story.expect("no tunnel left", ({ ctx }) => {
+          expect([...ctx.cloudflare.tunnels.values()].filter((t) => t.deletedAt === null)).toEqual(
+            [],
+          );
+        }),
+
+        ...renew,
+        Story.status(400, { reason: "link_removed" }),
+        ...listed(0),
+
+        // Linked again while another device still shows the old link.
+        Story.User.link(owner, box),
+        Story.User.unlink(owner, box, { linkedAt: () => seen }),
+        Story.ok({ ok: false }),
+        ...listed(1),
+        // An older client names no link.
+        Story.User.unlink(owner, box),
+        Story.ok({ ok: true }),
+        ...listed(0),
+      );
+    },
+  );
+
+  it.effect(
     "enforces DPoP token exchange, access-token hash binding, clock windows, and replay protection",
     () => {
       const alice = Story.User.ref("user_dpop");

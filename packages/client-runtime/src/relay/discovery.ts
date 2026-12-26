@@ -325,6 +325,18 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         return;
       }
       const accountId = yield* relayAccountId(clerkToken);
+      // This list decides which machines the client keeps, so it has to be the signed-in account's.
+      const identity = yield* session.identity;
+      if (
+        Option.isSome(accountId) &&
+        Option.isSome(identity) &&
+        accountId.value !== identity.value.accountId
+      ) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("The T3 Connect session is unavailable.")),
+        });
+      }
       const previousAccountId = yield* Ref.get(activeAccountId);
       if (
         Option.isSome(previousAccountId) &&

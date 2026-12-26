@@ -287,6 +287,7 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
@@ -305,6 +306,7 @@ function T3ConnectProfilePage() {
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
+    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error

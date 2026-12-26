@@ -1164,6 +1164,41 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect.each([
+    { name: "a restart only renews the link", secrets: [], renewOnly: true },
+    {
+      name: "a link command makes a new one",
+      secrets: [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const],
+      renewOnly: undefined,
+    },
+  ])("startup does not undo a removal: $name", ({ secrets, renewOnly }) => {
+    const { requests, run } = makeReleaseHarness(
+      [...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"], ...secrets],
+      {
+        respond: () =>
+          requests.length === 1
+            ? Response.json({ challenge: "challenge-1", expiresAt: "2099-01-01T00:00:00.000Z" })
+            : Response.json(
+                {
+                  _tag: "RelayEnvironmentLinkProofInvalidError",
+                  code: "environment_link_proof_invalid",
+                  reason: "link_removed",
+                  traceId: "trace",
+                },
+                { status: 400 },
+              ),
+      },
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const error = yield* link
+        .reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")
+        .pipe(Effect.flip);
+      expect(sentJson(requests[1]!.body)?.renewOnly).toBe(renewOnly);
+      expect(CloudLink.shouldRetryCloudLink(error)).toBe(false);
+    }).pipe(run);
+  });
+
+  it.effect.each([
     { name: "stopped cleanly", secrets: [] },
     { name: "crashed", secrets: [tunnelSecret, confirmedOriginSecret] },
   ])("turns a tunnel off that was turned off after the server $name", ({ secrets }) => {
