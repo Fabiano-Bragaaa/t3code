@@ -140,9 +140,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   meanwhile, and stays so if that machine stops halfway.
 - A host that learns its link was removed stops listening on private networks, and a restart does
   not link it again even where the CLI asked for a link. It asks the relay once at startup, because
-  a wrong clock can look like a removed link. That check can get no answer, so the link request a
-  restart sends says `renewOnly` and the relay refuses it once the link is gone. Only an explicit
-  link command makes a new link.
+  a wrong clock can look like a removed link. Publish-only links skip that check, and a removal can
+  land after it, so the link request a restart sends says `renewOnly`, and the relay refuses it
+  once the link is gone. Only an explicit link command makes a new link.
 - `linkedAt` names one link: renewing keeps it, linking again after a removal changes it. A removal
   carries the one the user saw, so a confirmation left open cannot take a newer link.
 - Hosts older than direct access become unreachable without a tunnel, so the relay refuses to turn
