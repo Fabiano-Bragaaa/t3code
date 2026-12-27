@@ -179,7 +179,9 @@ export const layer = Layer.effectContext(
               return {
                 ...next,
                 outboxPairings: [
-                  ...(document.outboxPairings ?? []),
+                  ...(document.outboxPairings ?? []).filter(
+                    (pair) => pair.environmentId !== environmentId,
+                  ),
                   { environmentId, id: randomUUID() },
                 ],
               };

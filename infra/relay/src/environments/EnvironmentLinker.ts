@@ -444,7 +444,8 @@ const make = Effect.gen(function* () {
         );
       if (environmentCredential === null) {
         // Removed meanwhile. The tunnel made here goes too, unless a newer link uses it.
-        const unused = yield* managedEndpointProvider.prepareDeprovision(key);
+        const unused =
+          provisioned === null ? null : yield* managedEndpointProvider.prepareDeprovision(key);
         if (
           unused !== null &&
           unused.tunnelId === provisioned?.runtime.tunnelId &&

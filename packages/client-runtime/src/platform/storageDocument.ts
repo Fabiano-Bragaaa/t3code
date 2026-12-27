@@ -210,9 +210,10 @@ export function removeConnectionFromCatalog(
     );
     const next = setRoutesInCatalog(document, environmentId, kept);
     if (kept.length > 0) return next;
+    const switchedOn = setConnectionEnabledInCatalog(next, environmentId, true);
     return {
-      // Otherwise adding the machine again would save it switched off.
-      ...setConnectionEnabledInCatalog(next, environmentId, true),
+      // Added again it is a new machine, neither switched off nor pinned.
+      ...setConnectionPinnedInCatalog(switchedOn, environmentId, false),
       unlistedEnvironmentIds: [
         ...(next.unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId),
         environmentId,

@@ -249,12 +249,13 @@ describe("ConnectionCatalogDocument", () => {
     const direct = removeConnectionFromCatalog(paired, ENVIRONMENT_ID, { connectOnly: true });
     expect(direct).toEqual({ ...paired, targets: [BEARER_TARGET] });
 
-    // With no route left it can come back, and not switched off.
+    // With no route left it can come back, as a new machine.
     const gone = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, { connectOnly: true });
     expect(gone).toEqual({
       ...connected,
       targets: [],
       disabledEnvironmentIds: [],
+      pinnedEnvironmentIds: [],
       unlistedEnvironmentIds: [ENVIRONMENT_ID],
     });
     const back = new RelayConnectionRegistration({ target: RELAY_TARGET });

@@ -322,14 +322,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
-            if (options?.connectOnly === true) {
-              unlistedEnvs.add(environmentId);
-              return;
-            }
-            removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
+            (options?.connectOnly === true ? unlistedEnvs : removedEnvs).add(environmentId);
           }),
           setEnabled: (environmentId, enabled) =>
             Effect.sync(() => {

@@ -564,13 +564,11 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       target: deprovisionTarget,
       forceDisconnect: true,
     });
-    if (!deprovisioned) {
+    const tunnelId = deprovisionTarget?.tunnelId;
+    if (!deprovisioned && tunnelId) {
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
       // A new tunnel belongs to a link being made right now, which is not saved yet.
-      if (
-        retryTarget?.tunnelId === deprovisionTarget?.tunnelId &&
-        (yield* links.getForUser(key)) === null
-      ) {
+      if (retryTarget?.tunnelId === tunnelId && (yield* links.getForUser(key)) === null) {
         yield* managedEndpointProvider.deprovision({
           ...key,
           target: retryTarget,

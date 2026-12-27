@@ -948,6 +948,22 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const clearData = (environmentId: EnvironmentId) =>
+    Effect.all(
+      [
+        cache.clear(environmentId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear cached environment data after removal.", {
+              environmentId,
+              error,
+            }),
+          ),
+        ),
+        ownedDataCleanup.clear(environmentId),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
+
   const removePlatformEnvironment = Effect.fn("EnvironmentRegistry.removePlatformEnvironment")(
     function* (environmentId: EnvironmentId) {
       return yield* withLeaseLock(
@@ -988,20 +1004,7 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          yield* Effect.all(
-            [
-              cache.clear(environmentId).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not clear cached environment data after removal.", {
-                    environmentId,
-                    error,
-                  }),
-                ),
-              ),
-              ownedDataCleanup.clear(environmentId),
-            ],
-            { concurrency: "unbounded", discard: true },
-          );
+          yield* clearData(environmentId);
           return true;
         }),
       );
@@ -1048,6 +1051,12 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
+    yield* Ref.update(pinnedEnvironmentIds, (current) => {
+      if (!current.has(environmentId)) return current;
+      const next = new Set(current);
+      next.delete(environmentId);
+      return next;
+    });
     yield* forgetLastConnectedRoute(environmentId);
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
@@ -1055,35 +1064,6 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* closeServiceScope(environmentId);
-  });
-
-  /** Forgets an environment and clears its data here. Callers hold its lease lock. */
-  const eraseLocked = Effect.fn("EnvironmentRegistry.eraseLocked")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
-    yield* Ref.update(pinnedEnvironmentIds, (current) => {
-      if (!current.has(environmentId)) return current;
-      const next = new Set(current);
-      next.delete(environmentId);
-      return next;
-    });
-    yield* uninstallLocked(environmentId);
-    yield* Effect.all(
-      [
-        cache.clear(environmentId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear cached environment data after removal.", {
-              environmentId,
-              error,
-            }),
-          ),
-        ),
-        ownedDataCleanup.clear(environmentId),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
   });
 
   /** Callers hold its lease lock. */
@@ -1096,7 +1076,11 @@ export const make = Effect.gen(function* () {
       });
     }
     const entry = yield* getEntry(environmentId);
-    yield* eraseLocked(environmentId);
+
+    yield* pullRequestRoutingPermissions.forget(environmentId);
+    yield* registrations.remove(environmentId);
+    yield* uninstallLocked(environmentId);
+    yield* clearData(environmentId);
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -1386,13 +1370,15 @@ export const make = Effect.gen(function* () {
             environmentId,
             // One added again while this waited for its lock is in use.
             Effect.flatMap(SubscriptionRef.get(entries), (current) =>
-              current.has(environmentId) ? Effect.void : eraseLocked(environmentId),
+              current.has(environmentId) ? Effect.void : clearData(environmentId),
             ),
           ),
         { concurrency: "unbounded", discard: true },
       );
       // The next sign-in adds every account environment again, removed ones included.
-      if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
+      if ((yield* storage.listRemoved).length + (yield* storage.listUnlisted).length > 0) {
+        yield* registrations.forgetRemoved;
+      }
     },
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
