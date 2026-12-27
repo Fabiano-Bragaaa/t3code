@@ -137,6 +137,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const targetsByEnv = new Map<EnvironmentId, Array<PersistedConnectionTarget>>();
   const disabledEnvs = new Set<EnvironmentId>();
   const removedEnvs = new Set<EnvironmentId>();
+  const unlistedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
   const lastConnectedRoutes = new Map<EnvironmentId, string>();
   const lastConnectedRouteWaiters = new Set<() => void>();
@@ -213,6 +214,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           }),
           listDisabled: Effect.sync(() => Array.from(disabledEnvs)),
           listRemoved: Effect.sync(() => Array.from(removedEnvs)),
+          listUnlisted: Effect.sync(() => Array.from(unlistedEnvs)),
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
@@ -248,6 +250,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
+              unlistedEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
@@ -319,7 +322,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
-            if (options?.connectOnly === true) return;
+            if (options?.connectOnly === true) {
+              unlistedEnvs.add(environmentId);
+              return;
+            }
             removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
@@ -332,6 +338,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           forgetRemoved: Effect.sync(() => {
             removedEnvs.clear();
+            unlistedEnvs.clear();
           }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {

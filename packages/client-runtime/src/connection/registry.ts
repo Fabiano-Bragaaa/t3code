@@ -139,6 +139,11 @@ export class EnvironmentRegistry extends Context.Service<
       listed: Pick<ReadonlySet<string>, "has">,
       options: { readonly adopt: number },
     ) => Effect.Effect<void>;
+    /** Dropped machines whose data is still here, which a T3 Connect sign-out clears too. */
+    readonly unlisted: Effect.Effect<
+      ReadonlyArray<EnvironmentId>,
+      Persistence.ConnectionPersistenceError
+    >;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
@@ -1052,17 +1057,10 @@ export const make = Effect.gen(function* () {
     yield* closeServiceScope(environmentId);
   });
 
-  /** Callers hold its lease lock. */
-  const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
+  /** Forgets an environment and clears its data here. Callers hold its lease lock. */
+  const eraseLocked = Effect.fn("EnvironmentRegistry.eraseLocked")(function* (
     environmentId: EnvironmentId,
   ) {
-    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
-      return yield* new PlatformEnvironmentRemovalError({
-        environmentId,
-      });
-    }
-    const entry = yield* getEntry(environmentId);
-
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
     yield* Ref.update(pinnedEnvironmentIds, (current) => {
@@ -1086,6 +1084,19 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded", discard: true },
     );
+  });
+
+  /** Callers hold its lease lock. */
+  const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
+      return yield* new PlatformEnvironmentRemovalError({
+        environmentId,
+      });
+    }
+    const entry = yield* getEntry(environmentId);
+    yield* eraseLocked(environmentId);
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -1335,6 +1346,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const unlisted = Effect.gen(function* () {
+    // The machine this app runs on can be one of them, and keeps its data.
+    const current = yield* SubscriptionRef.get(entries);
+    return (yield* storage.listUnlisted).filter((environmentId) => !current.has(environmentId));
+  });
+
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
@@ -1361,6 +1378,11 @@ export const make = Effect.gen(function* () {
           concurrency: "unbounded",
           discard: true,
         },
+      );
+      yield* Effect.forEach(
+        yield* unlisted,
+        (environmentId) => withLeaseLock(environmentId, eraseLocked(environmentId)),
+        { concurrency: "unbounded", discard: true },
       );
       // The next sign-in adds every account environment again, removed ones included.
       if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
@@ -1560,6 +1582,7 @@ export const make = Effect.gen(function* () {
     reorderRoutes,
     followServerLabel,
     dropUnlisted,
+    unlisted,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

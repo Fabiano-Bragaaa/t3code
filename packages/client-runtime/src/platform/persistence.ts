@@ -59,6 +59,8 @@ export class ConnectionTargetStore extends Context.Service<
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     /** Environments removed on this device and not registered again since. */
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** Environments dropped with `connectOnly` and not registered again since. */
+    readonly listUnlisted: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listLastConnectedRoutes: Effect.Effect<
       ReadonlyMap<EnvironmentId, string>,
@@ -87,7 +89,7 @@ export class ConnectionRegistrationStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * `connectOnly` drops just the T3 Connect routes. It is decided on the stored routes, so one
-     * that another tab saved stays, and without any left the removal is not recorded.
+     * that another tab saved stays. Without any left it is recorded in `listUnlisted` instead.
      */
     readonly remove: (
       environmentId: EnvironmentId,
@@ -97,6 +99,7 @@ export class ConnectionRegistrationStore extends Context.Service<
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** Empties `listRemoved` and `listUnlisted`. */
     readonly forgetRemoved: Effect.Effect<void, ConnectionPersistenceError>;
     readonly setPinned: (
       environmentId: EnvironmentId,

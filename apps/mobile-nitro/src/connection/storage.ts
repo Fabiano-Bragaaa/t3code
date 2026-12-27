@@ -149,6 +149,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
         Effect.mapError(targetError("list-targets")),
       ),
+      listUnlisted: catalog.read.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
+        Effect.mapError(targetError("list-targets")),
+      ),
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError(targetError("list-pinned-targets")),

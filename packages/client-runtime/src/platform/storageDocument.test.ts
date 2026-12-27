@@ -251,8 +251,14 @@ describe("ConnectionCatalogDocument", () => {
 
     // With no route left it can come back, and not switched off.
     const gone = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, { connectOnly: true });
-    expect(gone).toEqual({ ...connected, targets: [], disabledEnvironmentIds: [] });
-    expect(gone.removedEnvironmentIds).toBeUndefined();
+    expect(gone).toEqual({
+      ...connected,
+      targets: [],
+      disabledEnvironmentIds: [],
+      unlistedEnvironmentIds: [ENVIRONMENT_ID],
+    });
+    const back = new RelayConnectionRegistration({ target: RELAY_TARGET });
+    expect(registerConnectionInCatalog(gone, back).unlistedEnvironmentIds).toEqual([]);
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

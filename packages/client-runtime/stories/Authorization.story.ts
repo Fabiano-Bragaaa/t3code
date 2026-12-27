@@ -353,6 +353,19 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.do("switched on", (state) => {
           expect(state.storage.disabledEnvs.size).toBe(0);
         }),
+
+        // Data kept for a dropped machine goes with the account, like that of a listed one.
+        Story.do("the account removes it again", (state) => {
+          state.relay.unlinkHost(connectOnly.environmentId);
+        }),
+        ...relist,
+        Story.Client.restart(),
+        Story.Relay.signOut(),
+        Story.do("cached data is gone", (state) => {
+          expect(state.storage.ownedDataCleared).toEqual([connectOnly.environmentId]);
+          expect(state.storage.queryCache.has(cachedRow)).toBe(false);
+        }),
+        Auth.expectRegistryState({ present: [paired], removedTombstonesEmpty: true }),
       );
     },
   );
