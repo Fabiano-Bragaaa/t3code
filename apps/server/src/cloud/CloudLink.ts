@@ -1088,8 +1088,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // tunnel and came back to a full account asks again on its next start.
       const joinedWithout = link.tunnelLimitReached !== undefined && linkRequested;
       const linkedMode = joinedWithout ? "direct" : mode;
+      yield* installLink(relayUrl, link, {
+        confirmedOrigin: parsedOrigin.origin,
+        replaceRevokedLink: linkRequested,
+      });
+      // After the install, which forgets what the CLI asked for when it replaces another account's
+      // link.
       yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
-      yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
       yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
         yield* Effect.logWarning(
@@ -1232,15 +1237,31 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       }),
     );
 
+  /** Whether the link, and its tunnel config when given, are still what a request started from. */
+  const isLinkUnchanged = Effect.fnUntraced(function* (
+    credential: string,
+    configJson?: string | null,
+  ) {
+    const [currentCredential, currentConfig] = yield* Effect.all([
+      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+    ]);
+    return (
+      Option.isSome(currentCredential) &&
+      bytesToString(currentCredential.value) === credential &&
+      (configJson === undefined ||
+        Option.getOrNull(Option.map(currentConfig, bytesToString)) === configJson)
+    );
+  });
+
   /**
    * Forgets a tunnel that was turned off. The link stays, so devices still connect directly. False
-   * when another link has replaced this one.
+   * when another link or, with `configJson`, another tunnel has replaced it.
    */
-  const dropTunnel = (credential: string) =>
+  const dropTunnel = (credential: string, configJson?: string | null) =>
     endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const current = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-        if (Option.isNone(current) || bytesToString(current.value) !== credential) return false;
+        if (!(yield* isLinkUnchanged(credential, configJson))) return false;
         yield* endpointRuntime.applyConfig(null);
         yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes(CLOUD_ACCESS_WITHOUT_TUNNEL));
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
@@ -1261,22 +1282,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     if ((yield* readCliDesiredLinkMode) === "publish_only") return;
     yield* setCliDesiredCloudLink(true, enabled ? "managed" : "direct");
   }, withSecrets);
-
-  /** Whether the link and its tunnel config are still what a relay request started from. */
-  const isLinkUnchanged = Effect.fnUntraced(function* (
-    credential: string,
-    configJson: string | null,
-  ) {
-    const [currentCredential, currentConfig] = yield* Effect.all([
-      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-    ]);
-    return (
-      Option.isSome(currentCredential) &&
-      bytesToString(currentCredential.value) === credential &&
-      Option.getOrNull(Option.map(currentConfig, bytesToString)) === configJson
-    );
-  });
 
   /** Saves and starts a tunnel the relay gave this link. False when the link changed meanwhile. */
   const installTunnel = Effect.fnUntraced(function* (input: {
@@ -1363,7 +1368,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Option.getOrNull(Option.map(directAccess, bytesToString)) !== CLOUD_ACCESS_WITHOUT_TUNNEL;
     const turnedOffWhileStopped = mode === "direct" && hadTunnel;
     if (Option.isNone(revoked)) {
-      if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;
+      // An explicit link command first asks whether there still is a link to turn it off on.
+      if (turnedOffWhileStopped && Option.isNone(linkRequested)) return yield* turnOffStoppedTunnel;
       // Nothing links this one again, so the next address report can find out if it was removed.
       if (Option.isNone(runtimeConfig) && mode !== "managed") {
         return { status: Option.isNone(directAccess) ? "not_linked" : "tunnel_off" } as const;
@@ -1427,6 +1433,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Effect.gen(function* () {
         if (!(yield* isLinkUnchanged(credential, configJson))) return false;
         yield* secrets.remove(CLOUD_LINK_REVOKED);
+        // This link answers it, so it must not link the machine again after a later removal.
+        yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
         yield* endpointRuntime.setAccessWanted(true);
         return true;
       }),
@@ -1436,7 +1444,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     }
     if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;
     if (registered.status === "tunnel_off" && hadTunnel) {
-      yield* dropTunnel(credential);
+      yield* dropTunnel(credential, configJson);
       return { status: registered.status };
     }
     if (config === null || configJson === null) {
@@ -1531,7 +1539,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       ),
     );
     if (recovered.endpointRuntime === null) {
-      yield* dropTunnel(credential);
+      yield* dropTunnel(credential, bytesToString(runtimeConfig.value));
       return false;
     }
     return yield* installTunnel({
@@ -1835,9 +1843,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const giveUpTunnel = dropTunnel(connection.environmentCredential).pipe(
         Effect.orElseSucceed(() => true),
         Effect.flatMap((sameLink) =>
-          sameLink ? Effect.ignore(request({ enabled: false }), { log: true }) : Effect.void,
+          sameLink
+            ? request({ enabled: false }).pipe(
+                Effect.ignore({ log: true }),
+                Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
+              )
+            : Effect.void,
         ),
-        Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
         Effect.ignore({ log: true }),
       );
       const limit = yield* Effect.gen(function* () {

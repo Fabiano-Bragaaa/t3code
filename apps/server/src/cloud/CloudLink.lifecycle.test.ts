@@ -605,7 +605,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
       startup: true,
       cloudUserId: "user-456",
     },
-  ])("$name", ({ revoked, startup, cloudUserId, partialDrop }) => {
+    {
+      name: "replaces a revoked link when a link command asked for another account",
+      revoked: true,
+      startup: true,
+      requested: true,
+      cloudUserId: "user-456",
+    },
+  ])("$name", ({ revoked, startup, requested, cloudUserId, partialDrop }) => {
     let awarenessLinkForgets = 0;
     const { values, run } = makeReleaseHarness(
       [
@@ -614,6 +621,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
         ...(revoked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         [CLOUD_CLI_DESIRED_LINK_SECRET, startup ? "publish_only" : "managed"],
+        ...(requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
       ],
       {
         forgetAwarenessLink: Effect.sync(() => {
@@ -664,7 +672,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.flip,
         Effect.option,
       );
-      if (revoked && !startup) {
+      if (revoked && (!startup || requested)) {
         expect(result).toEqual(Option.none());
         expect(yield* link.linkState()).toMatchObject({
           linked: true,
@@ -674,7 +682,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
         expect(new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET))).toBe(
           "fresh-credential",
         );
-        expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(cloudUserId === "user-123");
+        expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(
+          requested === true || cloudUserId === "user-123",
+        );
         expect(awarenessLinkForgets).toBe(1);
       } else {
         expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
@@ -1147,6 +1157,22 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "not_linked",
     },
     {
+      name: "is linked by a new link command without a tunnel after a crash",
+      mode: "direct",
+      requested: true,
+      crashed: true,
+      answer: null,
+      status: "not_linked",
+    },
+    {
+      name: "needs no old link command once it is linked",
+      mode: "managed",
+      requested: true,
+      crashed: true,
+      answer: "tunnel_off",
+      status: "tunnel_off",
+    },
+    {
       name: "comes back after a mistaken mark",
       mode: "direct",
       marked: true,
@@ -1181,7 +1207,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
   ])("a removed or restarted machine without a tunnel: $name", (test) => {
     const { access = test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true" } = test;
-    const { requests, run } = makeReleaseHarness(
+    const { values, requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
         ...(access === null ? [] : [[CLOUD_DIRECT_ACCESS, access] as const]),
@@ -1211,6 +1237,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
       expect(registration.status).toBe(test.status);
       expect(requests).toHaveLength(test.answer === undefined ? 0 : 1);
+      expect(values.has(CLOUD_CLI_LINK_REQUESTED_SECRET)).toBe(
+        test.requested === true && test.status === "not_linked",
+      );
       expect(yield* link.resumeDirectAccess()).toBe(test.answer !== null);
     }).pipe(run);
   });
@@ -1315,7 +1344,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("reports a recovery relay request only once it contacts the relay", () => {
+  it.effect.each([
+    { name: "a recovered tunnel", tunnel: true },
+    { name: "that the tunnel is off", tunnel: false },
+  ])("keeps a tunnel that replaced the one the relay answers $name for", ({ tunnel }) => {
     const first = {
       providerKind: "cloudflare_tunnel",
       connectorToken: "first-token",
@@ -1343,11 +1375,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
               wsBaseUrl: "wss://environment.example.test/ws",
               providerKind: "cloudflare_tunnel",
             },
-            endpointRuntime: {
-              providerKind: "cloudflare_tunnel",
-              connectorToken: "recovered-token",
-              tunnelId: "recovered-tunnel",
-            },
+            endpointRuntime: tunnel
+              ? {
+                  providerKind: "cloudflare_tunnel",
+                  connectorToken: "recovered-token",
+                  tunnelId: "recovered-tunnel",
+                }
+              : null,
           }),
       },
     );

@@ -1581,6 +1581,17 @@ const turnOffEnvironmentTunnelRecord = Effect.fn("relay.api.turnOffEnvironmentTu
   },
 );
 
+/** False once that tunnel is off, also when the owner has since given the machine a new one. */
+const isHandoverPending = Effect.fnUntraced(function* (handover: RelayTokens.TunnelHandover) {
+  if (handover.tunnelId === null) return false;
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+  const from = yield* links.getWithAllocationForUser({
+    userId: handover.userId,
+    environmentId: handover.from,
+  });
+  return from?.allocation?.tunnelId === handover.tunnelId;
+});
+
 const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunnelRecord")(
   function* (input: {
     readonly userId: string;
@@ -1616,20 +1627,27 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
       ...key,
       origin: input.origin,
       reuseReadyTunnel: true,
-      insteadOf: handover?.from,
+      insteadOf:
+        handover !== undefined && (yield* isHandoverPending(handover)) ? handover.from : undefined,
     });
     if (!(yield* links.setTunnel({ ...key, endpoint: provisioned.endpoint }))) {
       // Unlinked meanwhile, so nothing would ever use this tunnel.
       yield* managedEndpointProvider.deprovision({ ...key, forceDisconnect: true });
       return yield* new HttpApiError.Unauthorized({});
     }
-    if (provisioned.runtime.tunnelId !== undefined) {
-      yield* allocations.enableRecovery({
+    const { tunnelId } = provisioned.runtime;
+    const enabled =
+      tunnelId !== undefined &&
+      (yield* allocations.enableRecovery({
         ...key,
-        tunnelId: provisioned.runtime.tunnelId,
+        tunnelId,
         environmentPublicKey: input.environmentPublicKey,
         origin: input.origin,
-      });
+      }));
+    if (!enabled) {
+      // Turned off or unlinked meanwhile, so the link must not name a tunnel that is gone.
+      yield* turnOffEnvironmentTunnelRecord(key);
+      return { endpoint: provisioned.endpoint, endpointRuntime: null };
     }
     return { endpoint: provisioned.endpoint, endpointRuntime: provisioned.runtime };
   },
@@ -1938,7 +1956,7 @@ export const layerServerApi = HttpApiBuilder.group(
               to: params.environmentId,
             });
             if (handover === null) return yield* new HttpApiError.Unauthorized({});
-            const { userId, from, tunnelId } = handover;
+            const { userId, from } = handover;
             const link = yield* links.getForUser({ userId, environmentId: params.environmentId });
             // The old tunnel can be the only way back to its machine, so this one must be on.
             if (
@@ -1947,11 +1965,8 @@ export const layerServerApi = HttpApiBuilder.group(
             ) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            const old = { userId, environmentId: from };
-            const current = (yield* links.getWithAllocationForUser(old))?.allocation?.tunnelId;
-            // Already off, or the owner has since given that machine a new tunnel.
-            if ((current ?? null) !== tunnelId) return { ok: true };
-            return { ok: yield* turnOffEnvironmentTunnelRecord(old) };
+            if (!(yield* isHandoverPending(handover))) return { ok: true };
+            return { ok: yield* turnOffEnvironmentTunnelRecord({ userId, environmentId: from }) };
           },
           Effect.catchTags({
             ManagedEndpointDeprovisioningFailed: () =>
