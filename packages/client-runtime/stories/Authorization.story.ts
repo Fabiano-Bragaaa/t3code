@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { BearerConnectionTarget } from "../src/connection/model.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -346,8 +347,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(state.storage.queryCache.has(cachedRow)).toBe(true);
         }),
 
-        // Linked again, it comes back as a new machine, switched on after a restart too.
+        // Another tab paired it directly meanwhile. Adding it here must not replace that.
+        Story.do("another tab pairs it", (state) => {
+          const { environmentId } = connectOnly;
+          state.storage.targetsByEnv.set(environmentId, [
+            new BearerConnectionTarget({ environmentId, label: "Paired", connectionId: "tab-2" }),
+          ]);
+        }),
         Story.Relay.linkHost(connectOnly),
+        ...relist,
+        routes([["BearerConnectionTarget"], ["BearerConnectionTarget"]]),
+        Story.do("that tab removes it", (state) => {
+          state.storage.targetsByEnv.delete(connectOnly.environmentId);
+        }),
+
+        // Linked again, it comes back as a new machine, switched on after a restart too.
         ...relist,
         routes([["RelayConnectionTarget"], ["BearerConnectionTarget"]]),
         Story.do("switched on", (state) => {

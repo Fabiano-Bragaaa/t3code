@@ -55,6 +55,7 @@ export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPer
 export class ConnectionTargetStore extends Context.Service<
   ConnectionTargetStore,
   {
+    /** As stored now, with what other tabs saved. */
     readonly list: Effect.Effect<ReadonlyArray<ConnectionTarget>, ConnectionPersistenceError>;
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     /** Environments removed on this device and not registered again since. */

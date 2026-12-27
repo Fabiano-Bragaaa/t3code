@@ -723,7 +723,9 @@ export const make = Effect.gen(function* () {
           options?.adopt !== undefined &&
           (options.adopt !== (yield* Ref.get(relayGeneration)) ||
             previous !== undefined ||
-            (yield* storage.listRemoved).includes(environmentId))
+            (yield* storage.listRemoved).includes(environmentId) ||
+            // Another tab saved it, maybe with a direct pairing this would replace.
+            (yield* storage.list).some((target) => target.environmentId === environmentId))
         ) {
           return false;
         }
@@ -1242,7 +1244,6 @@ export const make = Effect.gen(function* () {
   ) {
     const entry = yield* userEntry(environmentId);
     yield* registrations.remove(environmentId, { connectOnly: true });
-    yield* forgetLastConnectedRoute(environmentId);
     // Read back, because another tab may have saved a route this one does not hold.
     const kept = yield* Effect.forEach(
       (yield* storage.list).filter((target) => target.environmentId === environmentId),
@@ -1252,7 +1253,9 @@ export const make = Effect.gen(function* () {
     if (next?.addressesChanged !== false) {
       yield* forgetRoutingTrust(environmentId, "set-connection-routes");
     }
-    yield* next === null ? uninstallLocked(environmentId) : installEntryLocked(next.entry);
+    if (next === null) return yield* uninstallLocked(environmentId);
+    yield* forgetLastConnectedRoute(environmentId);
+    yield* installEntryLocked(next.entry);
   });
 
   const dropUnlisted: EnvironmentRegistry["Service"]["dropUnlisted"] = Effect.fn(

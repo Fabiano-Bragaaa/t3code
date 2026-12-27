@@ -179,9 +179,7 @@ export const layer = Layer.effectContext(
               return {
                 ...next,
                 outboxPairings: [
-                  ...(document.outboxPairings ?? []).filter(
-                    (pair) => pair.environmentId !== environmentId,
-                  ),
+                  ...(document.outboxPairings ?? []),
                   { environmentId, id: randomUUID() },
                 ],
               };
@@ -212,7 +210,12 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError(targetError("set-connection-enabled"))),
       ),
       forgetRemoved: catalog
-        .update(forgetRemovedConnectionsInCatalog)
+        .update((document) => ({
+          ...forgetRemovedConnectionsInCatalog(document),
+          outboxPairings: (document.outboxPairings ?? []).filter(
+            (pair) => !document.unlistedEnvironmentIds?.includes(pair.environmentId),
+          ),
+        }))
         .pipe(Effect.mapError(targetError("remove-connection"))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
