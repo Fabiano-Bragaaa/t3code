@@ -1381,7 +1381,14 @@ export const make = Effect.gen(function* () {
       );
       yield* Effect.forEach(
         yield* unlisted,
-        (environmentId) => withLeaseLock(environmentId, eraseLocked(environmentId)),
+        (environmentId) =>
+          withLeaseLock(
+            environmentId,
+            // One added again while this waited for its lock is in use.
+            Effect.flatMap(SubscriptionRef.get(entries), (current) =>
+              current.has(environmentId) ? Effect.void : eraseLocked(environmentId),
+            ),
+          ),
         { concurrency: "unbounded", discard: true },
       );
       // The next sign-in adds every account environment again, removed ones included.

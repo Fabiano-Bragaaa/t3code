@@ -171,9 +171,8 @@ export const layer = Layer.effectContext(
               const next = registerConnectionInCatalog(document, registration, routes);
               // One dropped with T3 Connect keeps its pairing, and the chats queued under it.
               if (
-                [...document.targets, ...(document.outboxPairings ?? [])].some(
-                  (saved) => saved.environmentId === environmentId,
-                )
+                document.targets.some((target) => target.environmentId === environmentId) ||
+                document.unlistedEnvironmentIds?.includes(environmentId)
               ) {
                 return next;
               }
@@ -300,10 +299,11 @@ export const layer = Layer.effectContext(
     });
 
     const pairings = catalog.read.pipe(
-      Effect.map(({ targets, outboxPairings }) => {
+      Effect.map(({ targets, unlistedEnvironmentIds, outboxPairings }) => {
         // A pre-upgrade pairing and its chats both have no id.
         const ids = new Map<EnvironmentId, string | null>();
         for (const target of targets) ids.set(target.environmentId, null);
+        for (const environmentId of unlistedEnvironmentIds ?? []) ids.set(environmentId, null);
         for (const pair of outboxPairings ?? []) ids.set(pair.environmentId, pair.id);
         return ids;
       }),
