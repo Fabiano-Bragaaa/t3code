@@ -30,6 +30,7 @@ import {
 } from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
 import { connectionRouteId } from "../src/connection/routes.ts";
+import { routesWithoutConnect } from "../src/platform/storageDocument.ts";
 import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
@@ -298,16 +299,27 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               yield* storage.beforeRegistrationRemove(environmentId);
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
+            const kept =
+              options?.connectOnly === true
+                ? routesWithoutConnect(prevRoutes, (connectionId) => profiles.get(connectionId))
+                : [];
             for (const prev of prevRoutes) {
+              if (kept.includes(prev)) continue;
               if (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") {
                 profiles.delete(prev.connectionId);
                 credentials.delete(prev.connectionId);
               }
             }
+            if (kept.length > 0) {
+              targetsByEnv.set(environmentId, [...kept]);
+              dpopTokens.delete(environmentId);
+              return;
+            }
             targetsByEnv.delete(environmentId);
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
+            if (options?.connectOnly === true) return;
             removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);

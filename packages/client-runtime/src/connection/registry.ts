@@ -56,7 +56,6 @@ import {
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
-  RELAY_ROUTE_ID,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -1212,10 +1211,9 @@ export const make = Effect.gen(function* () {
     (effect) => Effect.ignore(effect),
   );
 
-  const dropRoute = Effect.fn("EnvironmentRegistry.dropRoute")(function* <E>(
+  const removeRoute = Effect.fn("EnvironmentRegistry.removeRoute")(function* (
     environmentId: EnvironmentId,
     routeId: string,
-    dropLastLocked: (environmentId: EnvironmentId) => Effect.Effect<void, E>,
   ) {
     // One lock for the whole decision: a route registered between "this was
     // the last route" and the removal must not be deleted with it.
@@ -1227,7 +1225,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* dropLastLocked(environmentId);
+        if (remaining.length === 0) return yield* removeLocked(environmentId);
         const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
         if (
           remembered !== undefined &&
@@ -1244,18 +1242,22 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const removeRoute: EnvironmentRegistry["Service"]["removeRoute"] = (environmentId, routeId) =>
-    dropRoute(environmentId, routeId, removeLocked);
-
-  /** Without a removal record, and keeping its cached data, for when the account lists it again. */
-  const detachLocked = Effect.fn("EnvironmentRegistry.detachLocked")(function* (
+  const dropConnectRoutes = Effect.fn("EnvironmentRegistry.dropConnectRoutes")(function* (
     environmentId: EnvironmentId,
   ) {
-    yield* forgetRoutingTrust(environmentId, "set-connection-routes");
-    yield* registrations.setRoutes(environmentId, []);
-    // Off belongs to the entry, or adding the machine again would save it switched off.
-    yield* registrations.setEnabled(environmentId, true);
-    yield* uninstallLocked(environmentId);
+    const entry = yield* userEntry(environmentId);
+    yield* registrations.remove(environmentId, { connectOnly: true });
+    yield* forgetLastConnectedRoute(environmentId);
+    // Read back, because another tab may have saved a route this one does not hold.
+    const kept = yield* Effect.forEach(
+      (yield* storage.list).filter((target) => target.environmentId === environmentId),
+      loadRoute,
+    );
+    const next = kept.length === 0 ? null : withRoutes(entry, kept);
+    if (next?.addressesChanged !== false) {
+      yield* forgetRoutingTrust(environmentId, "set-connection-routes");
+    }
+    yield* next === null ? uninstallLocked(environmentId) : installEntryLocked(next.entry);
   });
 
   const dropUnlisted: EnvironmentRegistry["Service"]["dropUnlisted"] = Effect.fn(
@@ -1265,7 +1267,7 @@ export const make = Effect.gen(function* () {
       if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
       for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
         if (listed.has(environmentId) || !hasRelayRoute(entry)) continue;
-        yield* dropRoute(environmentId, RELAY_ROUTE_ID, detachLocked).pipe(
+        yield* withLeaseLock(environmentId, dropConnectRoutes(environmentId)).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not drop a machine T3 Connect no longer lists.", {
               environmentId,

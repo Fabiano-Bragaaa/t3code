@@ -79,15 +79,19 @@ export class ConnectionRegistrationStore extends Context.Service<
       sshTunnelClaim?: string,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
-     * No routes leaves the environment's other records in place. `remove` forgets it.
+     * `routes` must not be empty.
      */
     readonly setRoutes: (
       environmentId: EnvironmentId,
       routes: ReadonlyArray<PersistedConnectionTarget>,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * `connectOnly` drops just the T3 Connect routes. It is decided on the stored routes, so one
+     * that another tab saved stays, and without any left the removal is not recorded.
+     */
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean },
+      options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,

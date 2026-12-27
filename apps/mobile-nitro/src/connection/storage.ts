@@ -189,7 +189,7 @@ export const layer = Layer.effectContext(
             .update((document) => ({
               ...removeConnectionFromCatalog(document, environmentId, options),
               outboxPairings: (document.outboxPairings ?? []).filter(
-                (pair) => pair.environmentId !== environmentId,
+                (pair) => options?.connectOnly === true || pair.environmentId !== environmentId,
               ),
             }))
             .pipe(Effect.mapError(targetError("remove-connection"))),
