@@ -385,7 +385,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       onPress={() => void tryOpenExternalUrl(supportUrl)}
                     />
                   ) : null}
-                  {scheduledUpdate && !running ? (
+                  {scheduledUpdate ? (
                     <>
                       {updatesDenial ? null : (
                         <SettingsActionRow
