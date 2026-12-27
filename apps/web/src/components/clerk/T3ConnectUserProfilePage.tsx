@@ -326,6 +326,9 @@ export function T3ConnectUserProfilePage() {
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
     setConfirming(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
 
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
@@ -333,8 +336,6 @@ export function T3ConnectUserProfilePage() {
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       toastManager.add({
         type: "success",
         title: gt`Server deregistered`,
@@ -344,8 +345,6 @@ export function T3ConnectUserProfilePage() {
     }
     if (isAtomCommandInterrupted(result)) return;
 
-    // The relay may have removed it before failing.
-    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);

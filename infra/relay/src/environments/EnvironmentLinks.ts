@@ -297,57 +297,52 @@ const make = Effect.gen(function* () {
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            const saved = yield* db
-              .insert(relayEnvironmentLinks)
-              .values({
-                userId: input.userId,
-                environmentId,
-                holdWebhooksWhileOffline: inheritedHoldWebhooks,
-                environmentLabel: proof.descriptor.label,
-                environmentPublicKey: proof.environmentPublicKey,
-                endpointHttpBaseUrl: endpoint.httpBaseUrl,
-                endpointWsBaseUrl: endpoint.wsBaseUrl,
-                endpointProviderKind: endpoint.providerKind,
-                notificationsEnabled: request.notificationsEnabled,
-                liveActivitiesEnabled: request.liveActivitiesEnabled,
-                managedTunnelsEnabled: request.managedTunnelsEnabled,
-                directAccessEnabled: input.directAccess,
-                createdByDeviceId: request.deviceId ?? null,
-                revokedAt: null,
-                createdAt: now,
-                updatedAt: now,
-              })
-              .onConflictDoUpdate({
-                target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
-                set: {
-                  environmentPublicKey: proof.environmentPublicKey,
-                  environmentLabel: proof.descriptor.label,
-                  endpointHttpBaseUrl: endpoint.httpBaseUrl,
-                  endpointWsBaseUrl: endpoint.wsBaseUrl,
-                  endpointProviderKind: endpoint.providerKind,
-                  notificationsEnabled: request.notificationsEnabled,
-                  liveActivitiesEnabled: request.liveActivitiesEnabled,
-                  managedTunnelsEnabled: request.managedTunnelsEnabled,
-                  directAccessEnabled: input.directAccess,
-                  // The host reports again once it is linked.
-                  routes: null,
-                  routesUpdatedAt: null,
-                  createdByDeviceId: request.deviceId ?? null,
-                  // A machine linked again gets a new `linkedAt`, so a removal confirmed for the
-                  // old link cannot take the new one.
-                  createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
-                  revokedAt: null,
-                  updatedAt: now,
-                  holdWebhooksWhileOffline: inheritedHoldWebhooks,
-                },
-                ...(input.renews === undefined
-                  ? {}
-                  : {
-                      setWhere: sql`${relayEnvironmentLinks.revokedAt} IS NULL AND ${relayEnvironmentLinks.createdAt} = ${input.renews}`,
-                    }),
-              })
-              .returning({ environmentId: relayEnvironmentLinks.environmentId });
-            if (saved.length === 0) return false;
+            const changes = {
+              environmentPublicKey: proof.environmentPublicKey,
+              environmentLabel: proof.descriptor.label,
+              endpointHttpBaseUrl: endpoint.httpBaseUrl,
+              endpointWsBaseUrl: endpoint.wsBaseUrl,
+              endpointProviderKind: endpoint.providerKind,
+              notificationsEnabled: request.notificationsEnabled,
+              liveActivitiesEnabled: request.liveActivitiesEnabled,
+              managedTunnelsEnabled: request.managedTunnelsEnabled,
+              directAccessEnabled: input.directAccess,
+              // The host reports again once it is linked.
+              routes: null,
+              routesUpdatedAt: null,
+              createdByDeviceId: request.deviceId ?? null,
+              updatedAt: now,
+              holdWebhooksWhileOffline: inheritedHoldWebhooks,
+            };
+            if (input.renews === undefined) {
+              yield* db
+                .insert(relayEnvironmentLinks)
+                .values({ ...changes, userId: input.userId, environmentId, createdAt: now })
+                .onConflictDoUpdate({
+                  target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+                  set: {
+                    ...changes,
+                    // A machine linked again gets a new `linkedAt`, so a removal confirmed for the
+                    // old link cannot take the new one.
+                    createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
+                    revokedAt: null,
+                  },
+                });
+            } else {
+              const renewed = yield* db
+                .update(relayEnvironmentLinks)
+                .set(changes)
+                .where(
+                  and(
+                    eq(relayEnvironmentLinks.userId, input.userId),
+                    eq(relayEnvironmentLinks.environmentId, environmentId),
+                    eq(relayEnvironmentLinks.createdAt, input.renews),
+                    isNull(relayEnvironmentLinks.revokedAt),
+                  ),
+                )
+                .returning({ environmentId: relayEnvironmentLinks.environmentId });
+              if (renewed.length === 0) return false;
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now, routes: null, routesUpdatedAt: null })

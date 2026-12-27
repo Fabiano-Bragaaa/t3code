@@ -1146,14 +1146,27 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const reconcileDesiredLinkIfStillDesired = Effect.fn(
     "environment.cloud.reconcileDesiredLinkIfStillDesired",
   )(function* (localOrigin: string) {
-    return yield* endpointRuntime.withLinkStateLock(
-      Effect.gen(function* () {
-        if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
-          return null;
-        }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
-      }),
-    );
+    const linked = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+    return yield* endpointRuntime
+      .withLinkStateLock(
+        Effect.gen(function* () {
+          if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
+            return null;
+          }
+          return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        }),
+      )
+      .pipe(
+        Effect.tapError(
+          Effect.fnUntraced(function* (error) {
+            if (error._tag !== "RelayRequestError" || error.rejection !== "link_removed") return;
+            // Any other link finds out from its own credential, which holds even when the CLI is
+            // signed in to another account.
+            if ((yield* readCliDesiredLinkMode.pipe(withSecrets)) !== "publish_only") return;
+            if (Option.isSome(linked)) yield* markLinkRevoked(bytesToString(linked.value), error);
+          }),
+        ),
+      );
   });
 
   const makeManagedTunnelRecoveryProof = Effect.fn(

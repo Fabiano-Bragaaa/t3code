@@ -79,8 +79,7 @@ export class ConnectionRegistrationStore extends Context.Service<
       sshTunnelClaim?: string,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     /**
-     * No routes keeps the environment's other choices for when it is registered again. `remove`
-     * forgets them.
+     * No routes leaves the environment's other records in place. `remove` forgets it.
      */
     readonly setRoutes: (
       environmentId: EnvironmentId,

@@ -533,8 +533,9 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       userId: input.userId,
       environmentId: input.environmentId,
     });
+    // Also with no link: one being made right now already has its tunnel.
+    if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
     if (link !== null) {
-      if (input.linkedAt !== undefined && link.linkedAt !== input.linkedAt) return false;
       const revoked = yield* revokeEnvironmentLinkRecord({ ...link, userId: input.userId });
       // Unlinked or linked again since it was read, by a request that owns its tunnel now.
       if (!revoked) return false;

@@ -1247,6 +1247,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         .pipe(Effect.flip);
       expect(sentJson(requests[1]!.body)?.renewOnly).toBe(renewOnly);
       expect(CloudLink.shouldRetryCloudLink(error)).toBe(false);
+      expect((yield* link.linkState()).linkRevoked).toBe(true);
     }).pipe(run);
   });
 

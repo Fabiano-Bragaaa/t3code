@@ -1,6 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import type { StoryStep } from "../testkit/story/Runner.ts";
@@ -348,15 +346,13 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expect(state.storage.queryCache.has(cachedRow)).toBe(true);
         }),
 
-        // Linked again, it comes back as the user left it.
+        // Linked again, it comes back as a new machine, switched on after a restart too.
         Story.Relay.linkHost(connectOnly),
         ...relist,
         routes([["RelayConnectionTarget"], ["BearerConnectionTarget"]]),
-        Story.do("still off", (state) =>
-          Effect.map(SubscriptionRef.get(state.registry().entries), (entries) =>
-            expect(entries.get(connectOnly.environmentId)?.enabled).toBe(false),
-          ),
-        ),
+        Story.do("switched on", (state) => {
+          expect(state.storage.disabledEnvs.size).toBe(0);
+        }),
       );
     },
   );

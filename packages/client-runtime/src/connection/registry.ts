@@ -740,13 +740,7 @@ export const make = Effect.gen(function* () {
           }
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
-        // A machine that left the T3 Connect account and came back is still switched off here.
-        const off = previous === undefined && (yield* storage.listDisabled).includes(environmentId);
-        let entry: ConnectionCatalogEntry = {
-          ...registered,
-          ...(pinned ? { pinned: true } : {}),
-          ...(off ? { enabled: false } : {}),
-        };
+        let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
           const routes = existing.filter(
             (existing) =>
@@ -1259,6 +1253,8 @@ export const make = Effect.gen(function* () {
   ) {
     yield* forgetRoutingTrust(environmentId, "set-connection-routes");
     yield* registrations.setRoutes(environmentId, []);
+    // Off belongs to the entry, or adding the machine again would save it switched off.
+    yield* registrations.setEnabled(environmentId, true);
     yield* uninstallLocked(environmentId);
   });
 
