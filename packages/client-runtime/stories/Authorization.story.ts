@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -308,10 +309,6 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         });
       const kept = [["RelayConnectionTarget"], ["BearerConnectionTarget", "RelayConnectionTarget"]];
       const cachedRow = `${connectOnly.environmentId}::usage`;
-      const otherAccountsToken = [{ alg: "RS256" }, { sub: "account-2" }]
-        .map((part) => btoa(JSON.stringify(part)).replace(/=+$/u, ""))
-        .concat("c2ln")
-        .join(".");
 
       return Story.make({ name: "relay-discovery-drops-unlisted", hosts: both })(
         Story.advance("10 seconds"),
@@ -334,7 +331,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.do("the list loads again", (state) => {
           state.relay.listFails = false;
         }),
-        Story.Relay.signIn("account-1", otherAccountsToken),
+        Story.Relay.signIn("account-1", fakeClerkToken("account-2")),
         ...relist,
         routes(kept),
 

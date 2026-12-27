@@ -332,23 +332,27 @@ const make = Effect.gen(function* () {
           stage: "validate_existing_link",
         });
       }
+      const key = { userId: input.userId, environmentId: verified.environmentId };
+      const renewOnly = input.request.renewOnly === true;
+      const linkRemoved = new EnvironmentLinkProofInvalid({
+        ...key,
+        reason: "link_removed",
+        stage: "validate_existing_link",
+      });
+      // Before any teardown: the tunnel can belong to a link made since the read above.
+      if (existing === null && renewOnly) return yield* linkRemoved;
       // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
       // name. Finish the teardown before any new link, publish-only too: once that link is active
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
-        const renewOnly = input.request.renewOnly === true;
         // Two links racing here can pass together, which an abuse guard can afford.
-        if (
-          !renewOnly &&
-          (yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT
-        ) {
+        if ((yield* links.countForUser({ userId: input.userId })) >= ENVIRONMENT_LINK_LIMIT) {
           return yield* new EnvironmentLinkCountExceeded({
             userId: input.userId,
             environmentId: verified.environmentId,
           });
         }
-        const key = { userId: input.userId, environmentId: verified.environmentId };
         const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
@@ -360,14 +364,6 @@ const make = Effect.gen(function* () {
             ...key,
             stage: "claim-deprovision",
             cause: "an earlier tunnel for this environment is still being torn down",
-          });
-        }
-        if (renewOnly) {
-          return yield* new EnvironmentLinkProofInvalid({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-            reason: "link_removed",
-            stage: "validate_existing_link",
           });
         }
       }
@@ -430,13 +426,16 @@ const make = Effect.gen(function* () {
               proof: verified,
               endpoint,
               directAccess,
+              renews: renewOnly ? existing?.linkedAt : undefined,
             })
             .pipe(
-              Effect.andThen(
-                credentials.create({
-                  environmentId: verified.environmentId,
-                  environmentPublicKey: verified.environmentPublicKey,
-                }),
+              Effect.flatMap((saved) =>
+                saved
+                  ? credentials.create({
+                      environmentId: verified.environmentId,
+                      environmentPublicKey: verified.environmentPublicKey,
+                    })
+                  : Effect.succeed(null),
               ),
             ),
         )
@@ -451,6 +450,22 @@ const make = Effect.gen(function* () {
               : cause,
           ),
         );
+      if (environmentCredential === null) {
+        // Removed meanwhile. The tunnel made here goes too, unless a newer link uses it.
+        const unused = yield* managedEndpointProvider.prepareDeprovision(key);
+        if (
+          unused !== null &&
+          unused.tunnelId === provisioned?.runtime.tunnelId &&
+          (yield* links.getForUser(key)) === null
+        ) {
+          yield* managedEndpointProvider.deprovision({
+            ...key,
+            target: unused,
+            forceDisconnect: true,
+          });
+        }
+        return yield* linkRemoved;
+      }
       return {
         environmentId: verified.environmentId,
         endpoint,

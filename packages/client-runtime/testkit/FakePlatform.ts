@@ -588,6 +588,13 @@ export interface FakePlatform {
   >;
 }
 
+/** An unsigned token in the shape Clerk issues, naming its account. */
+export const fakeClerkToken = (accountId: string) =>
+  [{ alg: "RS256" }, { sub: accountId }]
+    .map((part) => btoa(JSON.stringify(part)).replace(/=+$/u, ""))
+    .concat("c2ln")
+    .join(".");
+
 /** Deterministic Random (returns 1.0 for max jitter) so backoff math is exact under TestClock. */
 export const layerDeterministicRandom = Layer.succeed(Random.Random, {
   nextDoubleUnsafe: () => 1,
@@ -627,7 +634,9 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       ? {
           kind: "signed-in",
           identity: { accountId: options.initialCloudAccount.accountId },
-          clerkToken: options.initialCloudAccount.clerkToken ?? "clerk-token-1",
+          clerkToken:
+            options.initialCloudAccount.clerkToken ??
+            fakeClerkToken(options.initialCloudAccount.accountId),
         }
       : { kind: "signed-out" };
   let deviceId: string | null = "device-1";
@@ -749,7 +758,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
-    signInCloud: (accountId, clerkToken = `clerk-token-${accountId}`) => {
+    signInCloud: (accountId, clerkToken = fakeClerkToken(accountId)) => {
       cloudState = { kind: "signed-in", identity: { accountId }, clerkToken };
     },
     signOutCloud: () => {

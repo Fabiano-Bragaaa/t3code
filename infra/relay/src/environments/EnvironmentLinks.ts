@@ -126,13 +126,16 @@ const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
+    /** False when the link it `renews` is gone, so nothing was saved. */
     readonly upsert: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
       readonly directAccess: boolean;
-    }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
+      /** The `linkedAt` of the only link this may change. Without it, any link is replaced. */
+      readonly renews?: string | undefined;
+    }) => Effect.Effect<boolean, EnvironmentLinkUpsertPersistenceError>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
@@ -287,7 +290,7 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      yield* db.$client
+      return yield* db.$client
         .withTransaction(
           Effect.gen(function* () {
             // Serialize account switches for the same proven environment identity.
@@ -337,18 +340,14 @@ const make = Effect.gen(function* () {
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
-                ...(request.renewOnly === true
-                  ? { setWhere: isNull(relayEnvironmentLinks.revokedAt) }
-                  : {}),
+                ...(input.renews === undefined
+                  ? {}
+                  : {
+                      setWhere: sql`${relayEnvironmentLinks.revokedAt} IS NULL AND ${relayEnvironmentLinks.createdAt} = ${input.renews}`,
+                    }),
               })
               .returning({ environmentId: relayEnvironmentLinks.environmentId });
-            if (saved.length === 0) {
-              return yield* new EnvironmentLinkUpsertPersistenceError({
-                userId: input.userId,
-                environmentId,
-                cause: "the link was removed while its host renewed it",
-              });
-            }
+            if (saved.length === 0) return false;
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now, routes: null, routesUpdatedAt: null })
@@ -360,6 +359,7 @@ const make = Effect.gen(function* () {
                   isNull(relayEnvironmentLinks.revokedAt),
                 ),
               );
+            return true;
           }),
         )
         .pipe(

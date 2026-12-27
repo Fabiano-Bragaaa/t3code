@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { RelayEnvironmentLinkProofPayload } from "@t3tools/contracts/relay";
+import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { eq } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -7,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
+import * as EnvironmentLinks from "../src/environments/EnvironmentLinks.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
@@ -221,6 +224,32 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.User.unlink(owner, box, { linkedAt: () => seen }),
         Story.ok({ ok: false }),
         ...listed(1),
+        // A restart that read the old link before it was removed saves nothing over the new one.
+        Story.do("a late renewal of the old link is refused", ({ ctx, lastLinkProof }) =>
+          ctx
+            .run(
+              Effect.gen(function* () {
+                const links = yield* EnvironmentLinks.EnvironmentLinks;
+                const claims: unknown = yield* decodeRelayJwt(lastLinkProof!);
+                const proof = claims as RelayEnvironmentLinkProofPayload;
+                const saved = yield* links.upsert({
+                  userId: owner.userId,
+                  request: {
+                    proof: lastLinkProof!,
+                    notificationsEnabled: true,
+                    liveActivitiesEnabled: true,
+                    managedTunnelsEnabled: false,
+                  },
+                  proof,
+                  endpoint: proof.endpoint,
+                  directAccess: false,
+                  renews: seen,
+                });
+                expect(saved).toBe(false);
+              }),
+            )
+            .pipe(Effect.orDie),
+        ),
         // An older client names no link.
         Story.User.unlink(owner, box),
         Story.ok({ ok: true }),
