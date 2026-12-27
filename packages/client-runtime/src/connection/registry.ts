@@ -446,9 +446,19 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const forgetLastConnectedRoute = (environmentId: EnvironmentId) =>
+  /** Unless it is one of the `kept` routes. */
+  const forgetLastConnectedRoute = (
+    environmentId: EnvironmentId,
+    kept: ReadonlyArray<ConnectionRoute> = [],
+  ) =>
     Ref.update(lastConnectedRoutes, (current) => {
-      if (!current.has(environmentId)) return current;
+      const remembered = current.get(environmentId);
+      if (
+        remembered === undefined ||
+        kept.some((route) => connectionRouteId(route.target) === remembered)
+      ) {
+        return current;
+      }
       const next = new Map(current);
       next.delete(environmentId);
       return next;
@@ -1223,13 +1233,7 @@ export const make = Effect.gen(function* () {
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
         if (remaining.length === 0) return yield* removeLocked(environmentId);
-        const remembered = (yield* Ref.get(lastConnectedRoutes)).get(environmentId);
-        if (
-          remembered !== undefined &&
-          !remaining.some((candidate) => connectionRouteId(candidate.target) === remembered)
-        ) {
-          yield* forgetLastConnectedRoute(environmentId);
-        }
+        yield* forgetLastConnectedRoute(environmentId, remaining);
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1254,7 +1258,7 @@ export const make = Effect.gen(function* () {
       yield* forgetRoutingTrust(environmentId, "set-connection-routes");
     }
     if (next === null) return yield* uninstallLocked(environmentId);
-    yield* forgetLastConnectedRoute(environmentId);
+    yield* forgetLastConnectedRoute(environmentId, kept);
     yield* installEntryLocked(next.entry);
   });
 
