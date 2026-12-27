@@ -132,7 +132,7 @@ import {
   environmentScheduledUpdatesAtom,
   environmentUpdateStatesAtom,
   primaryScheduledUpdateAtom,
-  serverEnvironment,
+  primaryServerUpdateStateAtom,
 } from "~/state/server";
 import {
   ServerUpdateAction,
@@ -466,9 +466,7 @@ function ConnectionsSettingsContent({
     m,
   );
   const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
-  const primaryServerUpdateState = useAtomValue(
-    serverEnvironment.updateStateAtom(primaryEnvironmentId),
-  );
+  const primaryServerUpdateState = useAtomValue(primaryServerUpdateStateAtom);
   const primaryScheduledUpdate = useAtomValue(primaryScheduledUpdateAtom);
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(

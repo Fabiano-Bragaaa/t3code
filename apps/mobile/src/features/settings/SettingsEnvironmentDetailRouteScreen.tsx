@@ -410,7 +410,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         label={
                           scheduledUpdate.failure === undefined ? gt`Cancel update` : gt`Dismiss`
                         }
-                        disabled={disabled}
+                        disabled={!allowed || providerUpdateBlocked}
                         loading={pending === "cancel-update"}
                         onPress={() =>
                           void run("cancel-update", async () => {
