@@ -1248,22 +1248,23 @@ export const layerClientApi = HttpApiBuilder.group(
             userId,
             environmentId: params.environmentId,
           });
-          if (!linked?.link.directAccess) return { handover: null };
+          if (!linked?.link.directAccess) return { ok: false };
+          const tunnelId = linked.allocation?.tunnelId;
+          if (!tunnelId) return { ok: true };
           const now = yield* DateTime.now;
           const expiresAt = DateTime.add(now, { minutes: 10 });
           const handover = yield* relayTokens
             .issueTunnelHandover({
               userId,
               from: params.environmentId,
-              // Without a tunnel there is nothing to take over, and no tunnel has this ID.
-              tunnelId: linked.allocation?.tunnelId ?? "none",
+              tunnelId,
               to: payload.to,
               jti: yield* random.uuidV4(),
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
               expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
-          return { handover };
+          return { ok: true, handover };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
@@ -1563,12 +1564,19 @@ export const layerDpopClientApi = HttpApiBuilder.group(
  * without a tunnel, or when the link is gone.
  */
 const turnOffEnvironmentTunnelRecord = Effect.fn("relay.api.turnOffEnvironmentTunnelRecord")(
-  function* (input: { readonly userId: string; readonly environmentId: string }) {
+  function* ({
+    fromHost = false,
+    ...input
+  }: {
+    readonly userId: string;
+    readonly environmentId: string;
+    readonly fromHost?: boolean;
+  }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     // The link changes first: the limit stops counting its tunnel and the host cannot recover it.
     // Repeating the call finishes a teardown that failed.
-    if (!(yield* links.setTunnel({ ...input, endpoint: null }))) return false;
+    if (!(yield* links.setTunnel({ ...input, fromHost, endpoint: null }))) return false;
     if (!(yield* managedEndpointProvider.deprovision({ ...input, forceDisconnect: true }))) {
       return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
         ...input,
@@ -1624,7 +1632,6 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
     const provisioned = yield* managedEndpointProvider.provision({
       ...key,
       origin: input.origin,
-      reuseReadyTunnel: true,
       insteadOf:
         handover !== undefined && (yield* isHandoverPending(handover)) ? handover.from : undefined,
     });
@@ -1922,7 +1929,7 @@ export const layerServerApi = HttpApiBuilder.group(
             const link = yield* links.getForUser(key);
             if (
               link?.environmentPublicKey !== principal.environmentPublicKey ||
-              !(yield* turnOffEnvironmentTunnelRecord(key))
+              !(yield* turnOffEnvironmentTunnelRecord({ ...key, fromHost: true }))
             ) {
               return yield* new HttpApiError.Unauthorized({});
             }

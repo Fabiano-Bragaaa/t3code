@@ -321,10 +321,7 @@ function useGate(environment: EnvironmentPresentation) {
     controller.linkState.refresh();
     const latest = ok ? await readState({ target: { environmentId } }) : null;
     // At the tunnel limit the machine is linked without one, so no tunnel is on its way.
-    if (
-      latest === null ||
-      (latest._tag === "Success" && !isManagedTunnelActive(latest.value, undefined))
-    ) {
+    if (latest?._tag !== "Success" || !isManagedTunnelActive(latest.value, undefined)) {
       setConnecting(false);
     }
   };
@@ -374,7 +371,8 @@ function useGate(environment: EnvironmentPresentation) {
     refreshList: () => void refreshDiscovery(),
     turnOn,
     operationError: controller.operationError,
-    tunnelLimit: tunnel.limitReached?.limit ?? controller.tunnelLimit,
+    // The link's own limit outlives a tunnel turned on after it.
+    tunnelLimit: connecting ? null : (tunnel.limitReached?.limit ?? controller.tunnelLimit),
   };
 }
 

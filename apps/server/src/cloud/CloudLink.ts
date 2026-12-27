@@ -950,7 +950,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             stringToBytes(payload.endpointRuntime === null ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
           )
         : secrets.remove(CLOUD_DIRECT_ACCESS);
-      // Otherwise startup restores the access an earlier link command asked for.
+      // This link replaces what an earlier link command asked for, or startup would restore it.
+      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (yield* readCliDesiredCloudLink.pipe(withSecrets)) {
         const access = payload.endpointRuntime === null ? "direct" : "managed";
         yield* setCliDesiredCloudLink(true, directAccess ? access : "publish_only").pipe(
@@ -1101,7 +1102,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // After the install, which forgets what the CLI asked for when it replaces another account's
       // link.
       yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
-      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
         yield* Effect.logWarning(
           "Linked to T3 Connect without a tunnel because the account has none left. Devices can connect over LAN or Tailscale.",
@@ -1373,13 +1373,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Option.isSome(runtimeConfig) ||
       Option.getOrNull(Option.map(directAccess, bytesToString)) !== CLOUD_ACCESS_WITHOUT_TUNNEL;
     const turnedOffWhileStopped = mode === "direct" && hadTunnel;
-    if (Option.isNone(revoked)) {
-      // An explicit link command first asks whether there still is a link to turn it off on.
-      if (turnedOffWhileStopped && Option.isNone(linkRequested)) return yield* turnOffStoppedTunnel;
-      // Nothing links this one again, so the next address report can find out if it was removed.
-      if (Option.isNone(runtimeConfig) && mode !== "managed") {
-        return { status: Option.isNone(directAccess) ? "not_linked" : "tunnel_off" } as const;
-      }
+    // Nothing links this one again, so the next address report can find out if it was removed.
+    if (
+      Option.isNone(revoked) &&
+      Option.isNone(runtimeConfig) &&
+      mode !== "managed" &&
+      !turnedOffWhileStopped
+    ) {
+      return { status: Option.isNone(directAccess) ? "not_linked" : "tunnel_off" } as const;
     }
 
     const configJson = Option.getOrNull(Option.map(runtimeConfig, bytesToString));
@@ -1441,6 +1442,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         yield* secrets.remove(CLOUD_LINK_REVOKED);
         // This link answers it, so it must not link the machine again after a later removal.
         yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
+        if (Option.isNone(directAccess)) {
+          yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes("true"));
+        }
         yield* endpointRuntime.setAccessWanted(true);
         return true;
       }),

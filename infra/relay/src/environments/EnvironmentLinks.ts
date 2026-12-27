@@ -198,6 +198,8 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentId: string;
       /** The tunnel's address, or null to turn the tunnel off. */
       readonly endpoint: RelayManagedEndpoint | null;
+      /** The host asked, which only one that accepts devices without a tunnel can. */
+      readonly fromHost?: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
     readonly updateLiveActivityPreference: (input: {
       readonly userId: string;
@@ -660,7 +662,12 @@ const make = Effect.gen(function* () {
         .update(relayEnvironmentLinks)
         .set(
           input.endpoint === null
-            ? { endpointProviderKind: "manual", managedTunnelsEnabled: false, updatedAt }
+            ? {
+                endpointProviderKind: "manual",
+                managedTunnelsEnabled: false,
+                directAccessEnabled: true,
+                updatedAt,
+              }
             : {
                 endpointHttpBaseUrl: input.endpoint.httpBaseUrl,
                 endpointWsBaseUrl: input.endpoint.wsBaseUrl,
@@ -677,7 +684,10 @@ const make = Effect.gen(function* () {
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayEnvironmentLinks.directAccessEnabled, true),
+            or(
+              eq(relayEnvironmentLinks.directAccessEnabled, true),
+              input.fromHost ? eq(relayEnvironmentLinks.managedTunnelsEnabled, true) : undefined,
+            ),
           ),
         )
         .returning({ environmentId: relayEnvironmentLinks.environmentId })
