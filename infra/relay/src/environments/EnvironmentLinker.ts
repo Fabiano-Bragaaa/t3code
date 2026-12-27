@@ -448,7 +448,7 @@ const make = Effect.gen(function* () {
         if (
           unused !== null &&
           unused.tunnelId === provisioned?.runtime.tunnelId &&
-          (yield* links.getForUser(key)) === null
+          (yield* links.getForUser(key))?.endpoint.providerKind !== "cloudflare_tunnel"
         ) {
           yield* managedEndpointProvider.deprovision({
             ...key,

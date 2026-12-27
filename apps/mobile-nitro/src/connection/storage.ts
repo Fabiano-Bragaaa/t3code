@@ -165,8 +165,14 @@ export const layer = Layer.effectContext(
             .update((document) => {
               const { environmentId } = registration.target;
               const next = registerConnectionInCatalog(document, registration, routes);
-              if (document.targets.some((target) => target.environmentId === environmentId))
+              // One dropped with T3 Connect keeps its pairing, and the chats queued under it.
+              if (
+                [...document.targets, ...(document.outboxPairings ?? [])].some(
+                  (saved) => saved.environmentId === environmentId,
+                )
+              ) {
                 return next;
+              }
               return {
                 ...next,
                 outboxPairings: [
